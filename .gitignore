@@ -1,0 +1,48 @@
+# Local agent/workflow state (do not publish)
+.codex/
+.claude/
+MEMORY.md
+PLANS.md
+AGENTS.md
+CODEX_ENV.md
+RELEASE_CHECKLIST.md
+
+# Dependencies
+node_modules/
+
+# Imported installers and local binary inputs
+Codex*.dmg
+Codex.app/
+resources/bin/
+resources/codex
+resources/codex.exe
+
+# Build outputs
+out/
+dist/
+
+# Generated application bundles imported from DMG
+src/.vite/build/
+src/webview/assets/
+src/webview/index.html
+
+# Logs
+*.log
+npm-debug.log*
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Temporary files
+*.tmp
+*.temp
