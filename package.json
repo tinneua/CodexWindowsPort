@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node scripts/start-dev.js",
     "dev": "node scripts/start-dev.js",
-    "patch": "node scripts/patch-copyright.js && node scripts/patch-i18n.js && node scripts/patch-process-polyfill.js && node scripts/patch-disable-update-required.js && node scripts/patch-windows-env-persistence.js",
+    "patch": "node scripts/patch-copyright.js && node scripts/patch-i18n.js && node scripts/patch-process-polyfill.js && node scripts/patch-disable-update-required.js && node scripts/patch-windows-env-persistence.js && node scripts/patch-desktop-thread-source-kinds.js",
     "forge:package": "node scripts/run-forge.js package",
     "forge:make": "npm run patch && node scripts/run-forge.js make",
     "build": "npm run build:current",
