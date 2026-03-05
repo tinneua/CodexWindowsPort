@@ -1,13 +1,13 @@
 {
   "name": "codex-rebuild",
   "productName": "Codex",
-  "version": "26.227.1448",
+  "version": "26.303.1606",
   "description": "Codex Electron App - Cross-platform Build",
   "main": "src/.vite/build/main.js",
   "scripts": {
     "start": "node scripts/start-dev.js",
     "dev": "node scripts/start-dev.js",
-    "patch": "node scripts/patch-copyright.js && node scripts/patch-i18n.js && node scripts/patch-process-polyfill.js && node scripts/patch-disable-update-required.js && node scripts/patch-windows-env-persistence.js",
+    "patch": "node scripts/patch-copyright.js && node scripts/patch-i18n.js && node scripts/patch-process-polyfill.js && node scripts/patch-disable-update-required.js && node scripts/patch-windows-env-persistence.js && node scripts/patch-desktop-thread-source-kinds.js",
     "forge:package": "node scripts/run-forge.js package",
     "forge:make": "npm run patch && node scripts/run-forge.js make",
     "build": "npm run build:current",
@@ -63,6 +63,6 @@
     "npm": "10.2.4"
   },
   "codexBuildFlavor": "prod",
-  "codexBuildNumber": "747",
+  "codexBuildNumber": "806",
   "codexSparkleFeedUrl": "https://persistent.oaistatic.com/codex-app-prod/appcast.xml"
 }

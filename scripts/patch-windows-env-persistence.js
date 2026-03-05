@@ -14,6 +14,10 @@ const path = require("path");
 
 const PATCH_START = "CODEX_WINDOWS_ENV_PATCH_START";
 const PATCH_END = "CODEX_WINDOWS_ENV_PATCH_END";
+const PATCH_HOME_SYNC_MARKER = "CODEX_WINDOWS_ENV_PATCH_CODEX_HOME_SYNC";
+const PATCH_HOME_PREFER_PROFILE_MARKER = "CODEX_WINDOWS_ENV_PATCH_CODEX_HOME_PREFER_PROFILE";
+const PATCH_CLI_PATH_MARKER = "CODEX_WINDOWS_ENV_PATCH_CODEX_CLI_PATH";
+const PATCH_CLI_PATH_FIX_MARKER = "CODEX_WINDOWS_ENV_PATCH_CODEX_CLI_PATH_FIX6";
 
 const PATCH_BLOCK = `
 ;(()=>{/* ${PATCH_START} */
@@ -143,6 +147,132 @@ if(!getEnvValue(process.env,"PATHEXT")){
   process.env.PATHEXT=pathExt;
   process.env.PathExt=pathExt;
 }
+function looksLikeCodexStateRoot(root){
+  if(!root)return false;
+  try{
+    return fs.existsSync(path.join(root,"state_5.sqlite"))||fs.existsSync(path.join(root,"sessions"));
+  }catch{
+    return false;
+  }
+}
+const preferredCodexHome=path.join(userProfile,".codex");
+const existingCodexHome=getEnvValue(process.env,"CODEX_HOME");
+let resolvedCodexHome=
+  existingCodexHome!=null&&String(existingCodexHome).trim().length>0
+    ? trimQuotes(String(existingCodexHome))
+    : preferredCodexHome;
+if(looksLikeCodexStateRoot(preferredCodexHome)){
+  resolvedCodexHome=preferredCodexHome;
+}
+if(!resolvedCodexHome){
+  resolvedCodexHome=preferredCodexHome;
+}
+process.env.CODEX_HOME=resolvedCodexHome;
+function resolveCommandPath(commandName){
+  try{
+    const result=childProcess.spawnSync("where",[commandName],{
+      encoding:"utf8",
+      windowsHide:true
+    });
+    if(result.status!==0)return "";
+    const lines=String(result.stdout||"").split(/\\r?\\n/);
+    for(const line of lines){
+      const candidate=trimQuotes(expandEnvVars(line));
+      if(!candidate)continue;
+      try{
+        if(fs.existsSync(candidate))return candidate;
+      }catch{}
+    }
+  }catch{}
+  return "";
+}
+function isExecutableFile(candidate){
+  const expanded=trimQuotes(expandEnvVars(candidate));
+  if(!expanded)return false;
+  if(path.extname(expanded).toLowerCase()!==".exe")return false;
+  try{
+    return fs.existsSync(expanded)&&fs.statSync(expanded).isFile();
+  }catch{
+    return false;
+  }
+}
+function isDesktopAppExecutable(candidate){
+  const expanded=trimQuotes(expandEnvVars(candidate));
+  if(!expanded)return false;
+  const normalized=expanded.split("/").join("\\\\").toLowerCase();
+  const runningExecutable=(process.execPath||"").split("/").join("\\\\").toLowerCase();
+  if(runningExecutable&&normalized===runningExecutable)return true;
+  return (
+    normalized.includes("\\\\appdata\\\\local\\\\codex\\\\app-")&&normalized.endsWith("\\\\codex.exe")
+  )||(
+    normalized.includes("\\\\appdata\\\\local\\\\codex\\\\")&&normalized.endsWith("\\\\codex.exe")
+  );
+}
+function isCodexCliExecutable(candidate){
+  const expanded=trimQuotes(expandEnvVars(candidate));
+  if(!isExecutableFile(expanded))return false;
+  if(isDesktopAppExecutable(expanded))return false;
+  try{
+    const probe=childProcess.spawnSync(expanded,["--version"],{
+      encoding:"utf8",
+      windowsHide:true,
+      timeout:3000
+    });
+    if(probe.status!==0)return false;
+    const text=(String(probe.stdout||"")+"\\n"+String(probe.stderr||"")).toLowerCase();
+    return text.includes("codex-cli");
+  }catch{
+    return false;
+  }
+}
+function firstExistingExecutable(candidates){
+  for(const candidate of candidates){
+    if(!candidate)continue;
+    if(isCodexCliExecutable(candidate)){
+      return trimQuotes(expandEnvVars(candidate));
+    }
+  }
+  return "";
+}
+function resolveCodexCliExe(){
+  const byWhere=firstExistingExecutable([resolveCommandPath("codex.exe")]);
+  if(byWhere)return byWhere;
+  const knownCandidates=[
+    path.join(localAppData,"Volta","tools","image","packages","@openai","codex","node_modules","@openai","codex","node_modules","@openai","codex-win32-x64","vendor","x86_64-pc-windows-msvc","codex","codex.exe"),
+    path.join(userProfile,"AppData","Roaming","npm","node_modules","@openai","codex","node_modules","@openai","codex-win32-x64","vendor","x86_64-pc-windows-msvc","codex","codex.exe")
+  ];
+  return firstExistingExecutable(knownCandidates);
+}
+function resolveBundledCodexCliExe(){
+  const candidates=[];
+  if(process.resourcesPath){
+    candidates.push(path.join(process.resourcesPath,"codex.exe"));
+  }
+  const execPath=trimQuotes(process.execPath||"");
+  if(execPath){
+    candidates.push(path.join(path.dirname(execPath),"resources","codex.exe"));
+  }
+  return firstExistingExecutable(candidates);
+}
+const configuredCliPath=getEnvValue(process.env,"CODEX_CLI_PATH")??getEnvValue(process.env,"CUSTOM_CLI_PATH");
+const configuredCliPathExists=configuredCliPath!=null&&String(configuredCliPath).trim().length>0;
+if(configuredCliPathExists&&!isCodexCliExecutable(configuredCliPath)){
+  delete process.env.CODEX_CLI_PATH;
+  delete process.env.CUSTOM_CLI_PATH;
+}
+const discoveredCliPath=resolveCodexCliExe();
+const bundledCliPath=resolveBundledCodexCliExe();
+const resolvedCliPath=
+  configuredCliPathExists&&isCodexCliExecutable(configuredCliPath)
+    ? trimQuotes(expandEnvVars(configuredCliPath))
+    : (discoveredCliPath||bundledCliPath);
+if(resolvedCliPath){
+  process.env.CODEX_CLI_PATH=resolvedCliPath;
+}
+/* ${PATCH_HOME_SYNC_MARKER} */
+/* ${PATCH_HOME_PREFER_PROFILE_MARKER} */
+/* ${PATCH_CLI_PATH_MARKER} */
+/* ${PATCH_CLI_PATH_FIX_MARKER} */
 }catch{}
 })();/* ${PATCH_END} */
 `;
@@ -172,28 +302,70 @@ function insertPatch(source) {
   return `${source}\n${PATCH_BLOCK}\n`;
 }
 
+function replaceExistingPatchBlock(source) {
+  const startToken = `/* ${PATCH_START} */`;
+  const endToken = `/* ${PATCH_END} */`;
+  const startMarkerIndex = source.indexOf(startToken);
+  if (startMarkerIndex < 0) return null;
+  const endMarkerIndex = source.indexOf(endToken, startMarkerIndex);
+  if (endMarkerIndex < 0) return null;
+  const blockStartIndex = source.lastIndexOf(";(()=>{", startMarkerIndex);
+  if (blockStartIndex < 0) return null;
+  const blockEndIndex = source.indexOf("*/", endMarkerIndex);
+  if (blockEndIndex < 0) return null;
+  return `${source.slice(0, blockStartIndex)}${PATCH_BLOCK}${source.slice(blockEndIndex + 2)}`;
+}
+
 function main() {
   const isCheck = process.argv.includes("--check");
   const mainPath = locateMainBundle();
   const relPath = path.relative(path.join(__dirname, ".."), mainPath);
   const source = fs.readFileSync(mainPath, "utf8");
-  const alreadyPatched = source.includes(PATCH_START) && source.includes(PATCH_END);
+  const hasPatchEnvelope = source.includes(PATCH_START) && source.includes(PATCH_END);
+  const hasHomeSync = source.includes(PATCH_HOME_SYNC_MARKER);
+  const hasHomePreferProfile = source.includes(PATCH_HOME_PREFER_PROFILE_MARKER);
+  const hasCliPathMarker = source.includes(PATCH_CLI_PATH_MARKER);
+  const hasCliPathFixMarker = source.includes(PATCH_CLI_PATH_FIX_MARKER);
 
   if (isCheck) {
     console.log(`Target file: ${relPath}`);
-    console.log(`Patch marker present: ${alreadyPatched ? "yes" : "no"}`);
+    console.log(`Patch marker present: ${hasPatchEnvelope ? "yes" : "no"}`);
+    console.log(`Home sync marker present: ${hasHomeSync ? "yes" : "no"}`);
+    console.log(`Home prefer-profile marker present: ${hasHomePreferProfile ? "yes" : "no"}`);
+    console.log(`CLI path marker present: ${hasCliPathMarker ? "yes" : "no"}`);
+    console.log(`CLI path fix marker present: ${hasCliPathFixMarker ? "yes" : "no"}`);
     return;
   }
 
-  if (alreadyPatched) {
+  if (
+    hasPatchEnvelope &&
+    hasHomeSync &&
+    hasHomePreferProfile &&
+    hasCliPathMarker &&
+    hasCliPathFixMarker
+  ) {
     console.log("Windows env persistence patch already applied.");
     return;
   }
 
-  const patched = insertPatch(source);
+  let patched;
+  if (
+    hasPatchEnvelope &&
+    (!hasHomeSync || !hasHomePreferProfile || !hasCliPathMarker || !hasCliPathFixMarker)
+  ) {
+    patched = replaceExistingPatchBlock(source);
+    if (!patched) {
+      console.error("Found patch envelope markers but failed to match patch block for replacement.");
+      process.exit(1);
+    }
+    console.log("Updated Windows env persistence patch block.");
+  } else {
+    patched = insertPatch(source);
+    console.log("Applied Windows env persistence patch.");
+  }
+
   fs.writeFileSync(mainPath, patched, "utf8");
-  console.log(`Applied Windows env persistence patch to ${relPath}`);
+  console.log(`Patched ${relPath}`);
 }
 
 main();
-
