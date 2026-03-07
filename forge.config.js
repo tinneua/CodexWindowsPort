@@ -224,6 +224,7 @@ module.exports = {
         "file-uri-to-path",
         "node-addon-api",
         "node-pty",
+        "tslib",
       ]);
 
       if (platform === "darwin") {

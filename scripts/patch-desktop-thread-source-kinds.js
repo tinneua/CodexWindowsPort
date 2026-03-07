@@ -14,120 +14,177 @@ const path = require("path");
 
 const SOURCE_KINDS_MARKER = "CODEX_THREAD_SOURCE_KINDS_PATCH";
 const WINDOWS_CWD_MARKER = "CODEX_WINDOWS_CWD_NORMALIZE_PATCH";
+const THREAD_LIST_CALL_RE =
+  /sendRequest\(`thread\/list`,\{[^{}]*sourceKinds:[A-Za-z_$][A-Za-z0-9_$]*[^{}]*\}\)/g;
+const SOURCE_KINDS_PROP_RE = /sourceKinds:[A-Za-z_$][A-Za-z0-9_$]*/g;
+const PATH_CHUNK_NAME_RE = /^path-.*\.js$/;
+const WINDOWS_DEVICE_PREFIX_RE = /\\\\\\\\\?\\\\/;
+const WINDOWS_UNC_PREFIX_RE = /\\\\\\\\\?\\\\UNC/;
 
-function escapeRegExp(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function locateBundle() {
+function locateAssetsDir() {
   const assetsDir = path.join(__dirname, "..", "src", "webview", "assets");
   if (!fs.existsSync(assetsDir)) {
     console.error("Missing assets directory:", assetsDir);
     process.exit(1);
   }
 
-  const files = fs.readdirSync(assetsDir).filter((file) => /^index-.*\.js$/.test(file));
+  return assetsDir;
+}
+
+function loadAssets() {
+  const assetsDir = locateAssetsDir();
+  const files = fs.readdirSync(assetsDir).filter((file) => file.endsWith(".js"));
   if (files.length === 0) {
-    console.error("No index-*.js bundle found under:", assetsDir);
-    process.exit(1);
-  }
-  if (files.length > 1) {
-    console.error("Expected exactly one index-*.js bundle, found:", files.join(", "));
+    console.error("No .js asset files found under:", assetsDir);
     process.exit(1);
   }
 
-  return path.join(assetsDir, files[0]);
+  return files.map((file) => {
+    const filePath = path.join(assetsDir, file);
+    return {
+      filePath,
+      relPath: path.relative(path.join(__dirname, ".."), filePath),
+      source: fs.readFileSync(filePath, "utf8"),
+      changed: false,
+    };
+  });
 }
 
-function findSourceKindsVarName(source) {
-  const matches = [...source.matchAll(/sourceKinds:([A-Za-z_$][A-Za-z0-9_$]*)/g)];
-  const unique = [...new Set(matches.map((entry) => entry[1]))];
-  return unique.length === 1 ? unique[0] : null;
+function collectSourceKindsTargets(assets) {
+  return assets
+    .map((asset) => {
+      const matches = [...asset.source.matchAll(THREAD_LIST_CALL_RE)];
+      return matches.length > 0 ? { asset, matches } : null;
+    })
+    .filter(Boolean);
 }
 
-function hasSourceKindsTarget(source) {
-  const varName = findSourceKindsVarName(source);
-  if (!varName) return false;
-  const declaration = new RegExp(
-    `(?:const|let|var)\\s+${escapeRegExp(varName)}\\s*=\\s*\\[\\]\\s*;`
-  );
-  return declaration.test(source);
-}
-
-function applySourceKindsPatch(source) {
-  if (source.includes(SOURCE_KINDS_MARKER)) {
-    return { changed: false, source };
+function hasSourceKindsTarget(assets) {
+  if (assets.some((asset) => asset.source.includes(SOURCE_KINDS_MARKER))) {
+    return true;
   }
 
-  const varName = findSourceKindsVarName(source);
-  if (!varName) {
+  return collectSourceKindsTargets(assets).length > 0;
+}
+
+function applySourceKindsPatch(assets) {
+  if (assets.some((asset) => asset.source.includes(SOURCE_KINDS_MARKER))) {
+    return { changed: false, files: [] };
+  }
+
+  const targets = collectSourceKindsTargets(assets);
+  if (targets.length === 0) {
     console.error(
-      "Could not uniquely resolve sourceKinds variable from `thread/list` calls. Bundle format may have changed."
+      "Could not find `thread/list` sourceKinds callsites. Bundle format may have changed."
     );
     process.exit(1);
   }
 
-  const declaration = new RegExp(
-    `((?:const|let|var)\\s+${escapeRegExp(varName)}\\s*=\\s*)\\[\\]\\s*;`
-  );
-  if (!declaration.test(source)) {
-    console.error(
-      `Could not find declaration for sourceKinds variable \`${varName}\` with empty array initializer.`
-    );
-    process.exit(1);
+  const changedFiles = [];
+  for (const { asset, matches } of targets) {
+    let changed = false;
+    asset.source = asset.source.replace(THREAD_LIST_CALL_RE, (callsite) => {
+      const patchedCallsite = callsite.replace(
+        SOURCE_KINDS_PROP_RE,
+        `sourceKinds:["vscode","cli"/* ${SOURCE_KINDS_MARKER} */]`
+      );
+      if (patchedCallsite !== callsite) {
+        changed = true;
+      }
+      return patchedCallsite;
+    });
+
+    if (changed) {
+      asset.changed = true;
+      changedFiles.push(`${asset.relPath} (${matches.length} callsite${matches.length === 1 ? "" : "s"})`);
+    }
   }
 
-  const patched = source.replace(
-    declaration,
-    `$1["vscode","cli"/* ${SOURCE_KINDS_MARKER} */];`
-  );
-  return { changed: true, source: patched };
+  return { changed: changedFiles.length > 0, files: changedFiles };
 }
 
 function findWindowsNormalizeCandidate(source) {
   const matches = [
     ...source.matchAll(
-      /function\s+([A-Za-z_$][A-Za-z0-9_$]*)\(t\)\{return\s+([A-Za-z_$][A-Za-z0-9_$]*)\(t\)\.toLowerCase\(\)\}/g
+      /function\s+([A-Za-z_$][A-Za-z0-9_$]*)\(([A-Za-z_$][A-Za-z0-9_$]*)\)\{return\s+([A-Za-z_$][A-Za-z0-9_$]*)\(\2\)\.toLowerCase\(\)\}/g
     ),
   ];
   if (matches.length !== 1) return null;
-  return { fullMatch: matches[0][0], fnName: matches[0][1], helperName: matches[0][2] };
+  return {
+    fullMatch: matches[0][0],
+    fnName: matches[0][1],
+    paramName: matches[0][2],
+    helperName: matches[0][3],
+  };
 }
 
-function hasWindowsNormalizeTarget(source) {
-  return findWindowsNormalizeCandidate(source) != null;
+function hasBuiltInWindowsNormalize(asset) {
+  return (
+    PATH_CHUNK_NAME_RE.test(path.basename(asset.filePath)) &&
+    WINDOWS_DEVICE_PREFIX_RE.test(asset.source) &&
+    WINDOWS_UNC_PREFIX_RE.test(asset.source) &&
+    asset.source.includes(".toLowerCase()")
+  );
 }
 
-function applyWindowsNormalizePatch(source) {
-  if (source.includes(WINDOWS_CWD_MARKER)) {
-    return { changed: false, source };
+function hasWindowsNormalizeTarget(assets) {
+  if (assets.some((asset) => asset.source.includes(WINDOWS_CWD_MARKER))) {
+    return true;
   }
 
-  const candidate = findWindowsNormalizeCandidate(source);
-  if (!candidate) {
+  if (assets.some(hasBuiltInWindowsNormalize)) {
+    return true;
+  }
+
+  return assets.some((asset) => findWindowsNormalizeCandidate(asset.source) != null);
+}
+
+function applyWindowsNormalizePatch(assets) {
+  if (assets.some((asset) => asset.source.includes(WINDOWS_CWD_MARKER))) {
+    return { changed: false, mode: "patched", file: null };
+  }
+
+  const builtInAsset = assets.find(hasBuiltInWindowsNormalize);
+  if (builtInAsset) {
+    return { changed: false, mode: "builtin", file: builtInAsset.relPath };
+  }
+
+  const candidates = assets
+    .map((asset) => {
+      const candidate = findWindowsNormalizeCandidate(asset.source);
+      return candidate ? { asset, candidate } : null;
+    })
+    .filter(Boolean);
+
+  if (candidates.length !== 1) {
     console.error(
       "Could not find unique path-normalization lowercase helper for Windows cwd patch. Bundle format may have changed."
     );
     process.exit(1);
   }
 
-  const replacement = `function ${candidate.fnName}(t){let e=${candidate.helperName}(t);return e=e.replace(/^\\/\\/\\?\\/UNC\\//i,"//"),e=e.replace(/^\\/\\/\\?\\//,""),e.toLowerCase()/* ${WINDOWS_CWD_MARKER} */}`;
-  const patched = source.replace(candidate.fullMatch, replacement);
-  return { changed: true, source: patched };
+  const { asset, candidate } = candidates[0];
+  const replacement = `function ${candidate.fnName}(${candidate.paramName}){let e=${candidate.helperName}(${candidate.paramName});return e=e.replace(/^\\/\\/\\?\\/UNC\\//i,"//"),e=e.replace(/^\\/\\/\\?\\//,""),e.toLowerCase()/* ${WINDOWS_CWD_MARKER} */}`;
+  asset.source = asset.source.replace(candidate.fullMatch, replacement);
+  asset.changed = true;
+  return { changed: true, mode: "patched", file: asset.relPath };
 }
 
 function main() {
   const isCheck = process.argv.includes("--check");
-  const bundlePath = locateBundle();
-  const relPath = path.relative(path.join(__dirname, ".."), bundlePath);
-  const source = fs.readFileSync(bundlePath, "utf8");
-  const sourceKindsMarkerPresent = source.includes(SOURCE_KINDS_MARKER);
-  const sourceKindsTargetFound = hasSourceKindsTarget(source);
-  const windowsMarkerPresent = source.includes(WINDOWS_CWD_MARKER);
-  const windowsTargetFound = hasWindowsNormalizeTarget(source);
+  const assets = loadAssets();
+  const sourceKindsMarkerPresent = assets.some((asset) =>
+    asset.source.includes(SOURCE_KINDS_MARKER)
+  );
+  const sourceKindsTargetFound = hasSourceKindsTarget(assets);
+  const windowsMarkerPresent = assets.some((asset) =>
+    asset.source.includes(WINDOWS_CWD_MARKER)
+  );
+  const builtInWindowsNormalize = assets.find(hasBuiltInWindowsNormalize);
+  const windowsTargetFound = hasWindowsNormalizeTarget(assets);
 
   if (isCheck) {
-    console.log(`Target file: ${relPath}`);
+    console.log(`Assets scanned: ${assets.length}`);
     console.log(`[sourceKinds] marker present: ${sourceKindsMarkerPresent ? "yes" : "no"}`);
     console.log(
       `[sourceKinds] target pattern found: ${sourceKindsTargetFound ? "yes" : "no"}`
@@ -136,28 +193,33 @@ function main() {
       `[windowsCwdNormalize] marker present: ${windowsMarkerPresent ? "yes" : "no"}`
     );
     console.log(
+      `[windowsCwdNormalize] built-in normalize present: ${builtInWindowsNormalize ? "yes" : "no"}`
+    );
+    if (builtInWindowsNormalize) {
+      console.log(`[windowsCwdNormalize] built-in file: ${builtInWindowsNormalize.relPath}`);
+    }
+    console.log(
       `[windowsCwdNormalize] target pattern found: ${windowsTargetFound ? "yes" : "no"}`
     );
     return;
   }
 
-  let patchedSource = source;
   let patchedAny = false;
 
-  const sourceKindsResult = applySourceKindsPatch(patchedSource);
-  patchedSource = sourceKindsResult.source;
+  const sourceKindsResult = applySourceKindsPatch(assets);
   if (sourceKindsResult.changed) {
     patchedAny = true;
-    console.log("[sourceKinds] applied.");
+    console.log(`[sourceKinds] applied to ${sourceKindsResult.files.join(", ")}`);
   } else {
     console.log("[sourceKinds] already applied.");
   }
 
-  const windowsResult = applyWindowsNormalizePatch(patchedSource);
-  patchedSource = windowsResult.source;
+  const windowsResult = applyWindowsNormalizePatch(assets);
   if (windowsResult.changed) {
     patchedAny = true;
-    console.log("[windowsCwdNormalize] applied.");
+    console.log(`[windowsCwdNormalize] applied to ${windowsResult.file}`);
+  } else if (windowsResult.mode === "builtin") {
+    console.log(`[windowsCwdNormalize] built-in normalization already present in ${windowsResult.file}`);
   } else {
     console.log("[windowsCwdNormalize] already applied.");
   }
@@ -167,8 +229,15 @@ function main() {
     return;
   }
 
-  fs.writeFileSync(bundlePath, patchedSource, "utf8");
-  console.log(`Applied desktop thread visibility patches to ${relPath}`);
+  for (const asset of assets) {
+    if (!asset.changed) {
+      continue;
+    }
+    fs.writeFileSync(asset.filePath, asset.source, "utf8");
+  }
+
+  const changedPaths = assets.filter((asset) => asset.changed).map((asset) => asset.relPath);
+  console.log(`Applied desktop thread visibility patches to ${changedPaths.join(", ")}`);
 }
 
 main();

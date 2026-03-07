@@ -17,7 +17,7 @@ const PATCH_END = "CODEX_WINDOWS_ENV_PATCH_END";
 const PATCH_HOME_SYNC_MARKER = "CODEX_WINDOWS_ENV_PATCH_CODEX_HOME_SYNC";
 const PATCH_HOME_PREFER_PROFILE_MARKER = "CODEX_WINDOWS_ENV_PATCH_CODEX_HOME_PREFER_PROFILE";
 const PATCH_CLI_PATH_MARKER = "CODEX_WINDOWS_ENV_PATCH_CODEX_CLI_PATH";
-const PATCH_CLI_PATH_FIX_MARKER = "CODEX_WINDOWS_ENV_PATCH_CODEX_CLI_PATH_FIX6";
+const PATCH_CLI_PATH_FIX_MARKER = "CODEX_WINDOWS_ENV_PATCH_CODEX_CLI_PATH_FIX7";
 
 const PATCH_BLOCK = `
 ;(()=>{/* ${PATCH_START} */
@@ -295,14 +295,15 @@ function locateMainBundle() {
 }
 
 function insertPatch(source) {
-  const sourceMapRe = /\n\/\/# sourceMappingURL=.*$/;
-  if (sourceMapRe.test(source)) {
-    return source.replace(sourceMapRe, `\n${PATCH_BLOCK}\n$&`);
+  const strictModeRe = /^(?:"use strict"|'use strict');\r?\n/;
+  const strictMatch = source.match(strictModeRe);
+  if (strictMatch) {
+    return `${strictMatch[0]}${PATCH_BLOCK}\n${source.slice(strictMatch[0].length)}`;
   }
-  return `${source}\n${PATCH_BLOCK}\n`;
+  return `${PATCH_BLOCK}\n${source}`;
 }
 
-function replaceExistingPatchBlock(source) {
+function removeExistingPatchBlock(source) {
   const startToken = `/* ${PATCH_START} */`;
   const endToken = `/* ${PATCH_END} */`;
   const startMarkerIndex = source.indexOf(startToken);
@@ -313,7 +314,9 @@ function replaceExistingPatchBlock(source) {
   if (blockStartIndex < 0) return null;
   const blockEndIndex = source.indexOf("*/", endMarkerIndex);
   if (blockEndIndex < 0) return null;
-  return `${source.slice(0, blockStartIndex)}${PATCH_BLOCK}${source.slice(blockEndIndex + 2)}`;
+  const before = source.slice(0, blockStartIndex).replace(/\s*$/, "");
+  const after = source.slice(blockEndIndex + 2).replace(/^\s*/, "");
+  return before && after ? `${before}\n${after}` : `${before}${after}`;
 }
 
 function main() {
@@ -353,11 +356,12 @@ function main() {
     hasPatchEnvelope &&
     (!hasHomeSync || !hasHomePreferProfile || !hasCliPathMarker || !hasCliPathFixMarker)
   ) {
-    patched = replaceExistingPatchBlock(source);
-    if (!patched) {
+    const unpatchedSource = removeExistingPatchBlock(source);
+    if (!unpatchedSource) {
       console.error("Found patch envelope markers but failed to match patch block for replacement.");
       process.exit(1);
     }
+    patched = insertPatch(unpatchedSource);
     console.log("Updated Windows env persistence patch block.");
   } else {
     patched = insertPatch(source);
