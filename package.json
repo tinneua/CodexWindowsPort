@@ -1,7 +1,7 @@
 {
   "name": "codex-rebuild",
   "productName": "Codex",
-  "version": "26.303.1606",
+  "version": "26.305.950",
   "description": "Codex Electron App - Cross-platform Build",
   "main": "src/.vite/build/main.js",
   "scripts": {
@@ -52,6 +52,7 @@
     "shell-env": "^4.0.1",
     "shlex": "^3.0.0",
     "smol-toml": "^1.5.2",
+    "tslib": "^2.8.1",
     "zod": "^4.1.13"
   },
   "optionalDependencies": {
@@ -63,6 +64,6 @@
     "npm": "10.2.4"
   },
   "codexBuildFlavor": "prod",
-  "codexBuildNumber": "806",
+  "codexBuildNumber": "863",
   "codexSparkleFeedUrl": "https://persistent.oaistatic.com/codex-app-prod/appcast.xml"
 }
