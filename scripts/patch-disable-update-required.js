@@ -18,35 +18,27 @@ const INDIRECT_LITERAL_ASSIGN_RE = new RegExp(
   `([$A-Za-z_][$\\w]*)\\s*=\\s*(['"\`])${GATE_ID}\\2`,
   "g"
 );
-const INDIRECT_GATE_ASSIGN_WINDOW = 500;
+const INDIRECT_GATE_CALL_WINDOW = 1000;
 
-function collectIndirectGateAssignments(source, replacement) {
+function collectIndirectGateCalls(source, replacement) {
   const matches = [];
   let literalMatch;
 
   while ((literalMatch = INDIRECT_LITERAL_ASSIGN_RE.exec(source)) !== null) {
     const gateVar = literalMatch[1];
     const searchStart = literalMatch.index + literalMatch[0].length;
-    const searchEnd = Math.min(source.length, searchStart + INDIRECT_GATE_ASSIGN_WINDOW);
+    const searchEnd = Math.min(source.length, searchStart + INDIRECT_GATE_CALL_WINDOW);
     const searchSlice = source.slice(searchStart, searchEnd);
-    const assignRe = new RegExp(
-      `((?:const|let|var)\\s+)?([$A-Za-z_][$\\w]*)\\s*=\\s*([$A-Za-z_][$\\w]*)\\(\\s*${gateVar}\\s*\\)`
-    );
-    const assignMatch = assignRe.exec(searchSlice);
-    if (!assignMatch) {
-      continue;
+    const callRe = new RegExp(`\\b[$A-Za-z_][$\\w]*\\(\\s*${gateVar}\\s*\\)`, "g");
+    let callMatch;
+    while ((callMatch = callRe.exec(searchSlice)) !== null) {
+      const fullMatchStart = searchStart + callMatch.index;
+      matches.push({
+        start: fullMatchStart,
+        end: fullMatchStart + callMatch[0].length,
+        replacement,
+      });
     }
-
-    const fullMatchStart = searchStart + assignMatch.index;
-    const fullMatchEnd = fullMatchStart + assignMatch[0].length;
-    const declaration = assignMatch[1] || "";
-    const targetVar = assignMatch[2];
-
-    matches.push({
-      start: fullMatchStart,
-      end: fullMatchEnd,
-      replacement: `${declaration}${targetVar}=${replacement}`,
-    });
   }
 
   return matches;
@@ -80,13 +72,13 @@ function main() {
   const alreadyPatched = source.includes(PATCH_MARKER);
   const directMatches = source.match(DIRECT_CALL_RE) || [];
   const replacement = `(!1/* ${PATCH_MARKER} */)`;
-  const indirectMatches = collectIndirectGateAssignments(source, replacement);
+  const indirectMatches = collectIndirectGateCalls(source, replacement);
 
   if (isCheck) {
     console.log(`Target file: ${relPath}`);
     console.log(`Marker present: ${alreadyPatched ? "yes" : "no"}`);
     console.log(`Direct gate call matches: ${directMatches.length}`);
-    console.log(`Indirect gate assignment matches: ${indirectMatches.length}`);
+    console.log(`Indirect gate call matches: ${indirectMatches.length}`);
     return;
   }
 

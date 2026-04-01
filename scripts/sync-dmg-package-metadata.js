@@ -36,12 +36,20 @@ for (const key of keys) {
   }
 }
 
+if (typeof sourcePkg.main === "string" && sourcePkg.main.length > 0) {
+  const normalizedMain = sourcePkg.main.replace(/\\/g, "/").replace(/^\.?\//, "");
+  targetPkg.main = normalizedMain.startsWith("src/")
+    ? normalizedMain
+    : `src/${normalizedMain}`;
+}
+
 fs.writeFileSync(resolvedTarget, JSON.stringify(targetPkg, null, 2) + "\n");
 
 console.log(
   JSON.stringify(
     {
       version: targetPkg.version,
+      main: targetPkg.main,
       codexBuildNumber: targetPkg.codexBuildNumber,
       codexBuildFlavor: targetPkg.codexBuildFlavor,
     },

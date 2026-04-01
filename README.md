@@ -46,6 +46,10 @@ npm run build:linux-arm64
 npm.cmd run build:win-from-dmg -- --DmgPath .\Codex.dmg
 ```
 
+```powershell
+npm run build:win-from-dmg -- --DmgPath .\Codex.dmg
+```
+
 This flow:
 
 - extracts `app.asar` and `notification.wav` from the DMG
