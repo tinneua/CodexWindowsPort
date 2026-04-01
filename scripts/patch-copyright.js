@@ -32,6 +32,21 @@ function walk(node, visitor) {
   }
 }
 
+function getStringValue(node) {
+  if (!node) return null;
+  if (node.type === "Literal" && typeof node.value === "string") {
+    return node.value;
+  }
+  if (
+    node.type === "TemplateLiteral" &&
+    node.expressions.length === 0 &&
+    node.quasis.length === 1
+  ) {
+    return node.quasis[0].value.cooked ?? node.quasis[0].value.raw;
+  }
+  return null;
+}
+
 // ──────────────────────────────────────────────
 // ──────────────────────────────────────────────
 
@@ -53,10 +68,7 @@ const RULES = [
             : null;
       if (keyName !== "copyright") return null;
 
-      if (
-        node.value.type === "Literal" &&
-        node.value.value === OLD_COPYRIGHT
-      ) {
+      if (getStringValue(node.value) === OLD_COPYRIGHT) {
         return {
           start: node.value.start,
           end: node.value.end,
@@ -133,7 +145,8 @@ function scanMatches(ast, source) {
           ? node.key.value
           : null;
     if (keyName !== "copyright") return;
-    if (node.value.type !== "Literal") return;
+    const currentValue = getStringValue(node.value);
+    if (currentValue == null) return;
 
     const ctxStart = Math.max(0, node.start - CONTEXT_CHARS);
     const ctxEnd = Math.min(source.length, node.end + CONTEXT_CHARS);
@@ -149,7 +162,7 @@ function scanMatches(ast, source) {
     matches.push({
       ruleId: "copyright",
       position: node.start,
-      currentValue: node.value.value,
+      currentValue,
       snippet: source.slice(node.start, node.end),
       context: source.slice(ctxStart, ctxEnd),
       wouldPatch,

@@ -63,7 +63,7 @@ const RULES = [
 
       const args = callNode.arguments;
       if (!args || args.length < 2) return null;
-      if (args[0].type !== "Literal" || args[0].value !== "enable_i18n") return null;
+      if (getStringValue(args[0]) !== "enable_i18n") return null;
 
       const original = source.slice(replaceNode.start, replaceNode.end);
 
@@ -86,6 +86,21 @@ function getPropertyName(memberExpr) {
   }
   if (memberExpr.computed && memberExpr.property.type === "Literal") {
     return memberExpr.property.value;
+  }
+  return null;
+}
+
+function getStringValue(node) {
+  if (!node) return null;
+  if (node.type === "Literal" && typeof node.value === "string") {
+    return node.value;
+  }
+  if (
+    node.type === "TemplateLiteral" &&
+    node.expressions.length === 0 &&
+    node.quasis.length === 1
+  ) {
+    return node.quasis[0].value.cooked ?? node.quasis[0].value.raw;
   }
   return null;
 }
@@ -171,12 +186,7 @@ function scanMatches(ast, source) {
 /**
  */
 function countAllOccurrences(source) {
-  let total = 0;
-  let idx = -1;
-  while ((idx = source.indexOf('"enable_i18n"', idx + 1)) !== -1) {
-    total++;
-  }
-  return total;
+  return Array.from(source.matchAll(/(["'`])enable_i18n\1/g)).length;
 }
 
 // ──────────────────────────────────────────────

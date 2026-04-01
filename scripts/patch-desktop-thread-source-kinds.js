@@ -139,9 +139,70 @@ function hasWindowsNormalizeTarget(assets) {
   return assets.some((asset) => findWindowsNormalizeCandidate(asset.source) != null);
 }
 
+function buildWindowsNormalizeReplacement(candidate) {
+  const tempName = "__codexWindowsCwdNormalizeValue";
+  return `function ${candidate.fnName}(${candidate.paramName}){let ${tempName}=${candidate.helperName}(${candidate.paramName});return ${tempName}=${tempName}.replace(/^\\/\\/\\?\\/UNC\\//i,"//"),${tempName}=${tempName}.replace(/^\\/\\/\\?\\//,""),${tempName}.toLowerCase()/* ${WINDOWS_CWD_MARKER} */}`;
+}
+
+function findExistingWindowsPatchedCandidate(source) {
+  const pattern = new RegExp(
+    `function\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\(([A-Za-z_$][A-Za-z0-9_$]*)\\)\\{([^{}]*?/\\* ${WINDOWS_CWD_MARKER} \\*/[^{}]*)\\}`,
+    "g"
+  );
+  const matches = [...source.matchAll(pattern)];
+  if (matches.length !== 1) {
+    return null;
+  }
+
+  const fullMatch = matches[0][0];
+  const fnName = matches[0][1];
+  const paramName = matches[0][2];
+  const body = matches[0][3];
+  const initMatch = body.match(
+    /^let\s+([A-Za-z_$][A-Za-z0-9_$]*)=([A-Za-z_$][A-Za-z0-9_$]*)\(([A-Za-z_$][A-Za-z0-9_$]*)\);/
+  );
+  if (!initMatch) {
+    return null;
+  }
+
+  return {
+    fullMatch,
+    fnName,
+    paramName,
+    tempName: initMatch[1],
+    helperName: initMatch[2],
+    helperArgName: initMatch[3],
+  };
+}
+
 function applyWindowsNormalizePatch(assets) {
-  if (assets.some((asset) => asset.source.includes(WINDOWS_CWD_MARKER))) {
-    return { changed: false, mode: "patched", file: null };
+  const existingPatchedCandidates = assets
+    .map((asset) => {
+      if (!asset.source.includes(WINDOWS_CWD_MARKER)) {
+        return null;
+      }
+      const candidate = findExistingWindowsPatchedCandidate(asset.source);
+      return candidate ? { asset, candidate } : null;
+    })
+    .filter(Boolean);
+
+  if (existingPatchedCandidates.length > 1) {
+    console.error(
+      "Found multiple existing Windows cwd patch candidates. Bundle format may have changed."
+    );
+    process.exit(1);
+  }
+
+  if (existingPatchedCandidates.length === 1) {
+    const { asset, candidate } = existingPatchedCandidates[0];
+    const replacement = buildWindowsNormalizeReplacement(candidate);
+    if (candidate.fullMatch === replacement) {
+      return { changed: false, mode: "patched", file: asset.relPath };
+    }
+
+    asset.source = asset.source.replace(candidate.fullMatch, replacement);
+    asset.changed = true;
+    return { changed: true, mode: "patched", file: asset.relPath };
   }
 
   const builtInAsset = assets.find(hasBuiltInWindowsNormalize);
@@ -164,7 +225,7 @@ function applyWindowsNormalizePatch(assets) {
   }
 
   const { asset, candidate } = candidates[0];
-  const replacement = `function ${candidate.fnName}(${candidate.paramName}){let e=${candidate.helperName}(${candidate.paramName});return e=e.replace(/^\\/\\/\\?\\/UNC\\//i,"//"),e=e.replace(/^\\/\\/\\?\\//,""),e.toLowerCase()/* ${WINDOWS_CWD_MARKER} */}`;
+  const replacement = buildWindowsNormalizeReplacement(candidate);
   asset.source = asset.source.replace(candidate.fullMatch, replacement);
   asset.changed = true;
   return { changed: true, mode: "patched", file: asset.relPath };
